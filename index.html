@@ -1,0 +1,987 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Sky Hopper — a tiny browser platformer">
+  <title>Sky Hopper</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at top, #1e3a5f, #080f1d 70%);
+      color: #e5f2ff;
+      font-family: system-ui, sans-serif;
+    }
+
+    main {
+      width: min(1000px, 100%);
+      padding: 16px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(1.4rem, 4vw, 2rem);
+      letter-spacing: .04em;
+    }
+
+    button {
+      border: 1px solid #ffffff35;
+      border-radius: 10px;
+      background: #172a46;
+      color: white;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    #sound { padding: 8px 12px; }
+
+    #frame {
+      overflow: hidden;
+      border: 2px solid #ffffff25;
+      border-radius: 16px;
+      background: #7dd3fc;
+      box-shadow: 0 24px 70px #0008;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      touch-action: none;
+    }
+
+    #touch {
+      display: none;
+      justify-content: space-between;
+      gap: 16px;
+      margin-top: 14px;
+    }
+
+    #touch > div {
+      display: flex;
+      gap: 10px;
+    }
+
+    #touch button {
+      width: 68px;
+      height: 58px;
+      font-size: 1.35rem;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #touch .jump {
+      width: 110px;
+      color: #082f49;
+      background: #5eead4;
+      font-size: 1rem;
+    }
+
+    #touch button:active {
+      transform: translateY(2px);
+      filter: brightness(1.25);
+    }
+
+    .help {
+      margin: 12px 2px 0;
+      color: #a9bad0;
+      text-align: center;
+      font-size: .92rem;
+    }
+
+    @media (pointer: coarse) {
+      #touch { display: flex; }
+      .help { font-size: .8rem; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Sky Hopper</h1>
+    <button id="sound" type="button">Sound: on</button>
+  </header>
+
+  <div id="frame">
+    <canvas id="game" width="960" height="540">
+      Your browser needs Canvas support to play Sky Hopper.
+    </canvas>
+  </div>
+
+  <div id="touch" aria-label="Touch controls">
+    <div>
+      <button type="button" data-key="left" aria-label="Move left">◀</button>
+      <button type="button" data-key="right" aria-label="Move right">▶</button>
+    </div>
+    <button type="button" class="jump" data-key="jump">JUMP</button>
+  </div>
+
+  <p class="help">
+    Move: A/D or ←/→ · Jump: W/↑/Space · Pause: P · Restart: R · Mute: M
+  </p>
+</main>
+
+<script>
+"use strict";
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const W = canvas.width;
+const H = canvas.height;
+
+const WORLD_WIDTH = 6200;
+const GRAVITY = 1900;
+const RUN_SPEED = 300;
+const JUMP_SPEED = 650;
+
+// Ground sections and floating platforms.
+const solids = [
+  { x: 0,    y: 468, w: 1100, h: 120 },
+  { x: 1220, y: 468, w: 900,  h: 120 },
+  { x: 2260, y: 468, w: 1000, h: 120 },
+  { x: 3380, y: 468, w: 900,  h: 120 },
+  { x: 4440, y: 468, w: 1760, h: 120 },
+
+  { x: 350,  y: 370, w: 180, h: 24 },
+  { x: 650,  y: 300, w: 150, h: 24 },
+  { x: 900,  y: 380, w: 120, h: 24 },
+  { x: 1300, y: 360, w: 180, h: 24 },
+  { x: 1580, y: 290, w: 160, h: 24 },
+  { x: 1850, y: 370, w: 180, h: 24 },
+  { x: 2350, y: 350, w: 180, h: 24 },
+  { x: 2650, y: 280, w: 160, h: 24 },
+  { x: 2940, y: 360, w: 180, h: 24 },
+  { x: 3450, y: 360, w: 160, h: 24 },
+  { x: 3740, y: 290, w: 180, h: 24 },
+  { x: 4050, y: 370, w: 150, h: 24 },
+  { x: 4520, y: 360, w: 180, h: 24 },
+  { x: 4830, y: 290, w: 160, h: 24 },
+  { x: 5130, y: 360, w: 180, h: 24 },
+  { x: 5480, y: 300, w: 160, h: 24 },
+  { x: 5790, y: 370, w: 180, h: 24 }
+];
+
+const enemySpecs = [
+  { x: 720,  y: 434, min: 560,  max: 1000, speed: 70 },
+  { x: 1370, y: 434, min: 1240, max: 1540, speed: 75 },
+  { x: 1650, y: 258, min: 1590, max: 1695, speed: 45 },
+  { x: 1900, y: 434, min: 1760, max: 2040, speed: 80 },
+  { x: 2420, y: 434, min: 2290, max: 2600, speed: 75 },
+  { x: 2700, y: 248, min: 2660, max: 2770, speed: 45 },
+  { x: 3020, y: 434, min: 2850, max: 3190, speed: 85 },
+  { x: 3500, y: 434, min: 3410, max: 3690, speed: 75 },
+  { x: 3800, y: 258, min: 3750, max: 3870, speed: 50 },
+  { x: 4100, y: 434, min: 3970, max: 4210, speed: 85 },
+  { x: 4580, y: 434, min: 4470, max: 4780, speed: 80 },
+  { x: 5200, y: 434, min: 5030, max: 5400, speed: 90 },
+  { x: 5520, y: 268, min: 5490, max: 5590, speed: 45 },
+  { x: 5800, y: 434, min: 5700, max: 5960, speed: 90 }
+];
+
+const gemSpots = [];
+(function buildGems() {
+  const row = (x, y, count, step = 44) => {
+    for (let i = 0; i < count; i++) gemSpots.push({ x: x + i * step, y });
+  };
+
+  row(180, 408, 4);
+  row(370, 318, 3);
+  row(665, 248, 3);
+  row(910, 328, 2);
+  row(1040, 360, 4, 42);
+  row(1280, 408, 3);
+  row(1320, 308, 3);
+  row(1600, 238, 3);
+  row(1865, 318, 3);
+  row(2070, 360, 4, 42);
+  row(2330, 408, 3);
+  row(2370, 298, 3);
+  row(2670, 228, 3);
+  row(2960, 308, 3);
+  row(3200, 360, 4, 42);
+  row(3440, 308, 3);
+  row(3760, 238, 3);
+  row(4070, 318, 2);
+  row(4230, 350, 4, 42);
+  row(4510, 308, 3);
+  row(4850, 238, 3);
+  row(5150, 308, 3);
+  row(5500, 248, 3);
+  row(5810, 318, 3);
+  row(5960, 408, 2);
+})();
+
+const goal = { x: 6060, y: 278, w: 34, h: 190 };
+const keys = { left: false, right: false, jump: false };
+
+let state = "ready";
+let player;
+let gems = [];
+let enemies = [];
+let particles = [];
+let checkpoints = [];
+let score = 0;
+let lives = 3;
+let collected = 0;
+let spawnX = 80;
+let cameraX = 0;
+let elapsed = 0;
+let notice = "";
+let noticeTime = 0;
+
+let soundOn = true;
+let audioContext = null;
+
+function newPlayer(x) {
+  return {
+    x, y: 424, w: 34, h: 44,
+    vx: 0, vy: 0,
+    facing: 1,
+    onGround: true,
+    jumpLock: false,
+    step: 0
+  };
+}
+
+function resetGame() {
+  player = newPlayer(80);
+  gems = gemSpots.map(g => ({ ...g, w: 24, h: 24, got: false }));
+  enemies = enemySpecs.map((e, i) => ({
+    ...e,
+    w: 38,
+    h: 32,
+    dir: i % 2 ? 1 : -1,
+    alive: true,
+    phase: i * 0.8
+  }));
+  checkpoints = [80, 2300, 4480].map((x, i) => ({
+    x,
+    active: i === 0
+  }));
+
+  particles = [];
+  score = 0;
+  lives = 3;
+  collected = 0;
+  spawnX = 80;
+  cameraX = 0;
+  elapsed = 0;
+  notice = "";
+  noticeTime = 0;
+}
+
+function startOrRestart() {
+  unlockAudio();
+
+  if (state === "paused") {
+    state = "playing";
+    return;
+  }
+
+  if (state !== "playing") {
+    resetGame();
+    state = "playing";
+  }
+}
+
+function overlap(a, b) {
+  return (
+    a.x < b.x + b.w &&
+    a.x + a.w > b.x &&
+    a.y < b.y + b.h &&
+    a.y + a.h > b.y
+  );
+}
+
+function approach(value, target, amount) {
+  if (value < target) return Math.min(value + amount, target);
+  return Math.max(value - amount, target);
+}
+
+function roundedPath(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function burst(x, y, color, count = 10) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 80 + Math.random() * 220;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 80,
+      life: 0.35 + Math.random() * 0.45,
+      size: 3 + Math.random() * 5,
+      color
+    });
+  }
+}
+
+function loseLife() {
+  if (state !== "playing") return;
+
+  lives--;
+  burst(player.x + 17, player.y + 22, "#fb7185", 18);
+  tone(180, 0.35, "sawtooth", 0.04, 60);
+
+  if (lives <= 0) {
+    state = "gameover";
+    return;
+  }
+
+  player = newPlayer(spawnX);
+  cameraX = Math.max(0, spawnX - 200);
+  notice = "Ouch! Back to the checkpoint.";
+  noticeTime = 2;
+}
+
+function update(dt) {
+  elapsed += dt;
+  noticeTime = Math.max(0, noticeTime - dt);
+
+  const p = player;
+  const oldBottom = p.y + p.h;
+  const direction = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+
+  if (direction) p.facing = direction;
+
+  p.vx = approach(
+    p.vx,
+    direction * RUN_SPEED,
+    (p.onGround ? 2200 : 1300) * dt
+  );
+
+  if (!direction && p.onGround) {
+    p.vx = approach(p.vx, 0, 2400 * dt);
+  }
+
+  if (keys.jump && p.onGround && !p.jumpLock) {
+    p.vy = -JUMP_SPEED;
+    p.onGround = false;
+    p.jumpLock = true;
+    tone(280, 0.1, "square", 0.025, 520);
+  }
+
+  if (!keys.jump) p.jumpLock = false;
+
+  p.vy = Math.min(1050, p.vy + GRAVITY * dt);
+
+  // Horizontal collision.
+  p.x += p.vx * dt;
+
+  for (const s of solids) {
+    if (!overlap(p, s)) continue;
+
+    if (p.vx > 0) p.x = s.x - p.w;
+    else if (p.vx < 0) p.x = s.x + s.w;
+
+    p.vx = 0;
+  }
+
+  p.x = Math.max(0, Math.min(WORLD_WIDTH - p.w, p.x));
+
+  // Vertical collision.
+  p.y += p.vy * dt;
+  p.onGround = false;
+
+  for (const s of solids) {
+    if (!overlap(p, s)) continue;
+
+    if (p.vy > 0) {
+      p.y = s.y - p.h;
+      p.vy = 0;
+      p.onGround = true;
+    } else if (p.vy < 0) {
+      p.y = s.y + s.h;
+      p.vy = 0;
+    }
+  }
+
+  p.step += Math.abs(p.vx) * dt * 0.055;
+
+  // Patrol enemies.
+  for (const e of enemies) {
+    if (!e.alive) continue;
+
+    e.x += e.dir * e.speed * dt;
+
+    if (e.x < e.min) {
+      e.x = e.min;
+      e.dir = 1;
+    } else if (e.x > e.max) {
+      e.x = e.max;
+      e.dir = -1;
+    }
+  }
+
+  // Stomp enemies or take damage.
+  for (const e of enemies) {
+    if (!e.alive || !overlap(p, e)) continue;
+
+    if (p.vy > 0 && oldBottom <= e.y + 14) {
+      e.alive = false;
+      p.y = e.y - p.h;
+      p.vy = -430;
+      score += 100;
+      burst(e.x + 19, e.y + 16, "#c4b5fd", 12);
+      tone(180, 0.09, "square", 0.035, 420);
+    } else {
+      loseLife();
+      return;
+    }
+  }
+
+  // Collect gems.
+  for (const g of gems) {
+    if (g.got || !overlap(p, g)) continue;
+
+    g.got = true;
+    collected++;
+    score += 10;
+    burst(g.x + 12, g.y + 12, "#fde047", 7);
+    tone(650 + (collected % 5) * 70, 0.07, "sine", 0.035, 900);
+  }
+
+  // Activate checkpoints.
+  for (const cp of checkpoints) {
+    if (!cp.active && p.x >= cp.x) {
+      cp.active = true;
+      spawnX = cp.x;
+      score += 50;
+      notice = "Checkpoint activated!";
+      noticeTime = 2;
+      tone(440, 0.2, "triangle", 0.035, 880);
+    }
+  }
+
+  if (overlap(p, goal)) {
+    score += 500 + lives * 100;
+    state = "won";
+    tone(660, 0.4, "triangle", 0.04, 990);
+    return;
+  }
+
+  if (p.y > H + 120) {
+    loseLife();
+    return;
+  }
+
+  for (const q of particles) {
+    q.life -= dt;
+    q.x += q.vx * dt;
+    q.y += q.vy * dt;
+    q.vy += 700 * dt;
+  }
+  particles = particles.filter(q => q.life > 0);
+
+  const target = Math.max(
+    0,
+    Math.min(WORLD_WIDTH - W, p.x - W * 0.38)
+  );
+  cameraX += (target - cameraX) * Math.min(1, dt * 7);
+}
+
+function drawCloud(x, y) {
+  ctx.fillStyle = "rgba(255,255,255,.75)";
+  ctx.beginPath();
+  ctx.arc(x, y, 24, 0, Math.PI * 2);
+  ctx.arc(x + 28, y - 12, 32, 0, Math.PI * 2);
+  ctx.arc(x + 62, y, 24, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawBackground() {
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, "#62c7f2");
+  sky.addColorStop(1, "#d8f3dc");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = "#fff3b0";
+  ctx.beginPath();
+  ctx.arc(805, 88, 44, 0, Math.PI * 2);
+  ctx.fill();
+
+  for (let i = -1; i < 6; i++) {
+    const x = i * 330 - (cameraX * 0.12 % 330);
+    drawCloud(x, 82 + (i & 1) * 58);
+  }
+
+  for (let i = -1; i < 7; i++) {
+    const x = i * 320 - (cameraX * 0.18 % 320);
+    ctx.fillStyle = "#a3d6b5";
+    ctx.beginPath();
+    ctx.moveTo(x - 90, 468);
+    ctx.quadraticCurveTo(x + 80, 225, x + 260, 468);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  for (let i = -1; i < 8; i++) {
+    const x = i * 280 - (cameraX * 0.28 % 280);
+    ctx.fillStyle = "#72bd91";
+    ctx.beginPath();
+    ctx.moveTo(x - 70, 468);
+    ctx.quadraticCurveTo(x + 80, 320, x + 230, 468);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+function drawSolids() {
+  for (const s of solids) {
+    if (s.x + s.w < cameraX - 60 || s.x > cameraX + W + 60) continue;
+
+    ctx.fillStyle = s.h > 40 ? "#795037" : "#8a593d";
+    ctx.fillRect(s.x, s.y, s.w, s.h);
+
+    ctx.fillStyle = "#3d9b58";
+    ctx.fillRect(s.x, s.y, s.w, 10);
+
+    ctx.fillStyle = "#8bdd72";
+    ctx.fillRect(s.x, s.y, s.w, 4);
+
+    ctx.fillStyle = "rgba(45,25,20,.18)";
+    if (s.h > 40) {
+      for (let x = s.x + 24; x < s.x + s.w; x += 48) {
+        ctx.fillRect(x, s.y + 24, 5, 18);
+      }
+    } else {
+      ctx.fillRect(s.x + 12, s.y + 16, s.w - 24, 4);
+    }
+  }
+}
+
+function drawGems() {
+  for (const g of gems) {
+    if (g.got) continue;
+
+    const bob = Math.sin(elapsed * 5 + g.x * 0.03) * 3;
+    ctx.save();
+    ctx.translate(g.x + 12, g.y + 12 + bob);
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = "#fde047";
+    ctx.fillRect(-8, -8, 16, 16);
+    ctx.strokeStyle = "#fff7ae";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(-8, -8, 16, 16);
+    ctx.restore();
+  }
+}
+
+function drawEnemies() {
+  for (const e of enemies) {
+    if (!e.alive) continue;
+
+    const bob = Math.sin(elapsed * 6 + e.phase) * 1.5;
+    ctx.save();
+    ctx.translate(e.x + 19, e.y + 16 + bob);
+
+    ctx.fillStyle = "#6d3bb5";
+    ctx.fillRect(-15, 12, 10, 6);
+    ctx.fillRect(5, 12, 10, 6);
+
+    ctx.fillStyle = "#8b5cf6";
+    roundedPath(-19, -14, 38, 29, 10);
+    ctx.fill();
+
+    ctx.fillStyle = "#c4b5fd";
+    ctx.fillRect(-11, -9, 22, 4);
+
+    ctx.fillStyle = "white";
+    ctx.fillRect(-10, -2, 8, 8);
+    ctx.fillRect(3, -2, 8, 8);
+
+    ctx.fillStyle = "#172033";
+    const look = e.dir * 2;
+    ctx.fillRect(-7 + look, 1, 3, 4);
+    ctx.fillRect(6 + look, 1, 3, 4);
+
+    ctx.restore();
+  }
+}
+
+function drawCheckpoints() {
+  for (const cp of checkpoints) {
+    ctx.fillStyle = "#dbeafe";
+    ctx.fillRect(cp.x, 400, 4, 68);
+
+    ctx.fillStyle = cp.active ? "#fbbf24" : "#94a3b8";
+    ctx.beginPath();
+    ctx.moveTo(cp.x + 4, 404);
+    ctx.lineTo(cp.x + 36, 414);
+    ctx.lineTo(cp.x + 4, 426);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+function drawGoal() {
+  ctx.fillStyle = "#f1f5f9";
+  ctx.fillRect(goal.x + 10, goal.y, 6, 190);
+
+  ctx.fillStyle = "#fbbf24";
+  ctx.beginPath();
+  ctx.arc(goal.x + 13, goal.y, 10, 0, Math.PI * 2);
+  ctx.fill();
+
+  const wave = Math.sin(elapsed * 5) * 5;
+  ctx.fillStyle = "#fb7185";
+  ctx.beginPath();
+  ctx.moveTo(goal.x + 16, goal.y + 12);
+  ctx.lineTo(goal.x + 76 + wave, goal.y + 28);
+  ctx.lineTo(goal.x + 16, goal.y + 50);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "#475569";
+  ctx.fillRect(goal.x, 460, 30, 8);
+}
+
+function drawPlayer() {
+  const p = player;
+  const run = p.onGround ? Math.sin(p.step) * 2 : 0;
+
+  ctx.save();
+  ctx.translate(Math.round(p.x + p.w / 2), Math.round(p.y));
+  ctx.scale(p.facing, 1);
+
+  // Scarf.
+  ctx.fillStyle = "#fb7185";
+  ctx.beginPath();
+  ctx.moveTo(-10, 15);
+  ctx.lineTo(-27 - Math.min(6, Math.abs(p.vx) / 50), 18);
+  ctx.lineTo(-12, 23);
+  ctx.closePath();
+  ctx.fill();
+
+  // Feet.
+  ctx.fillStyle = "#15324a";
+  ctx.fillRect(-11, 37 + run * 0.3, 8, 7);
+  ctx.fillRect(3, 37 - run * 0.3, 8, 7);
+
+  // Body.
+  ctx.fillStyle = "#0f766e";
+  roundedPath(-13, 16, 26, 24, 7);
+  ctx.fill();
+
+  // Head.
+  ctx.fillStyle = "#5eead4";
+  roundedPath(-14, 0, 28, 23, 8);
+  ctx.fill();
+
+  // Visor and eye.
+  ctx.fillStyle = "#123047";
+  roundedPath(-8, 5, 18, 10, 4);
+  ctx.fill();
+
+  ctx.fillStyle = "#fef08a";
+  ctx.fillRect(3, 8, 4, 4);
+
+  ctx.restore();
+}
+
+function drawParticles() {
+  for (const q of particles) {
+    ctx.globalAlpha = Math.min(1, q.life * 2);
+    ctx.fillStyle = q.color;
+    ctx.fillRect(q.x, q.y, q.size, q.size);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawHUD() {
+  ctx.fillStyle = "rgba(15,23,42,.75)";
+  roundedPath(16, 14, 390, 48, 12);
+  ctx.fill();
+
+  ctx.font = "700 18px system-ui";
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#fde047";
+  ctx.fillText(`◆ ${collected}/${gems.length}`, 32, 45);
+
+  ctx.fillStyle = "white";
+  ctx.fillText(`LIVES ${lives}`, 205, 45);
+
+  ctx.fillStyle = "rgba(15,23,42,.75)";
+  roundedPath(W - 220, 14, 204, 48, 12);
+  ctx.fill();
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = "white";
+  ctx.fillText(`SCORE ${score}`, W - 32, 45);
+
+  if (noticeTime > 0) {
+    ctx.textAlign = "center";
+    ctx.font = "700 20px system-ui";
+    ctx.fillStyle = "#102a43";
+    ctx.fillText(notice, W / 2, 94);
+  }
+}
+
+function drawOverlay() {
+  if (state === "playing") return;
+
+  const copy = {
+    ready: [
+      "SKY HOPPER",
+      "Stomp critters. Collect gems. Reach the flag.",
+      "Press Space / Enter or tap to start"
+    ],
+    paused: [
+      "PAUSED",
+      "Take a breather.",
+      "Press P / Enter or tap to continue"
+    ],
+    gameover: [
+      "GAME OVER",
+      `Score ${score} · Gems ${collected}/${gems.length}`,
+      "Press Space / Enter or tap to retry"
+    ],
+    won: [
+      "COURSE CLEAR!",
+      `Score ${score} · Gems ${collected}/${gems.length}`,
+      "Press Space / Enter or tap to play again"
+    ]
+  }[state];
+
+  ctx.fillStyle = "rgba(5,15,30,.55)";
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = "rgba(10,25,47,.94)";
+  roundedPath(W / 2 - 300, H / 2 - 120, 600, 240, 24);
+  ctx.fill();
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#5eead4";
+  ctx.font = "800 44px system-ui";
+  ctx.fillText(copy[0], W / 2, H / 2 - 48);
+
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "22px system-ui";
+  ctx.fillText(copy[1], W / 2, H / 2 - 2);
+
+  ctx.fillStyle = "#fde047";
+  ctx.font = "700 19px system-ui";
+  ctx.fillText(copy[2], W / 2, H / 2 + 48);
+
+  if (state === "ready") {
+    ctx.fillStyle = "#a9bad0";
+    ctx.font = "16px system-ui";
+    ctx.fillText(
+      "A/D or arrows to move · Space to jump · Hold jump for extra height",
+      W / 2,
+      H / 2 + 84
+    );
+  }
+}
+
+function draw() {
+  drawBackground();
+
+  ctx.save();
+  ctx.translate(-Math.floor(cameraX), 0);
+  drawSolids();
+  drawCheckpoints();
+  drawGoal();
+  drawGems();
+  drawEnemies();
+  drawPlayer();
+  drawParticles();
+  ctx.restore();
+
+  drawHUD();
+  drawOverlay();
+}
+
+// Lightweight sound effects; no audio files required.
+function unlockAudio() {
+  if (!soundOn) return;
+
+  try {
+    audioContext ||= new (
+      window.AudioContext || window.webkitAudioContext
+    )();
+
+    if (audioContext.state === "suspended") audioContext.resume();
+  } catch (_) {
+    // The game remains playable if Web Audio is unavailable.
+  }
+}
+
+function tone(freq, duration, type = "square", volume = 0.03, endFreq = 0) {
+  if (!soundOn || !audioContext) return;
+
+  const t = audioContext.currentTime;
+  const oscillator = audioContext.createOscillator();
+  const gain = audioContext.createGain();
+
+  oscillator.type = type;
+  oscillator.frequency.setValueAtTime(freq, t);
+
+  if (endFreq) {
+    oscillator.frequency.exponentialRampToValueAtTime(
+      Math.max(40, endFreq),
+      t + duration
+    );
+  }
+
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+
+  oscillator.connect(gain);
+  gain.connect(audioContext.destination);
+  oscillator.start(t);
+  oscillator.stop(t + duration);
+}
+
+function toggleSound() {
+  soundOn = !soundOn;
+  document.getElementById("sound").textContent =
+    `Sound: ${soundOn ? "on" : "off"}`;
+
+  if (soundOn) {
+    unlockAudio();
+    tone(660, 0.08, "sine", 0.03, 880);
+  }
+}
+
+function clearKeys() {
+  keys.left = keys.right = keys.jump = false;
+}
+
+window.addEventListener("keydown", event => {
+  const controlled = [
+    "ArrowLeft", "ArrowRight", "ArrowUp",
+    "Space", "KeyA", "KeyD", "KeyW"
+  ];
+
+  if (controlled.includes(event.code)) event.preventDefault();
+  unlockAudio();
+
+  if (event.code === "KeyM" && !event.repeat) {
+    toggleSound();
+    return;
+  }
+
+  if (
+    event.code === "KeyP" &&
+    !event.repeat &&
+    (state === "playing" || state === "paused")
+  ) {
+    state = state === "playing" ? "paused" : "playing";
+    return;
+  }
+
+  if (event.code === "KeyR" && !event.repeat) {
+    resetGame();
+    state = "playing";
+    return;
+  }
+
+  if (
+    (event.code === "Space" || event.code === "Enter") &&
+    state !== "playing" &&
+    !event.repeat
+  ) {
+    startOrRestart();
+  }
+
+  if (event.code === "ArrowLeft" || event.code === "KeyA") keys.left = true;
+  if (event.code === "ArrowRight" || event.code === "KeyD") keys.right = true;
+
+  if (["Space", "ArrowUp", "KeyW"].includes(event.code)) {
+    keys.jump = true;
+  }
+});
+
+window.addEventListener("keyup", event => {
+  if (event.code === "ArrowLeft" || event.code === "KeyA") keys.left = false;
+  if (event.code === "ArrowRight" || event.code === "KeyD") keys.right = false;
+
+  if (["Space", "ArrowUp", "KeyW"].includes(event.code)) {
+    keys.jump = false;
+
+    // Releasing jump early produces a shorter jump.
+    if (player && player.vy < -220) player.vy = -220;
+  }
+});
+
+window.addEventListener("blur", () => {
+  clearKeys();
+  if (state === "playing") state = "paused";
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && state === "playing") state = "paused";
+});
+
+canvas.addEventListener("pointerdown", () => {
+  if (state !== "playing") startOrRestart();
+});
+
+document.querySelectorAll("[data-key]").forEach(button => {
+  const key = button.dataset.key;
+
+  button.addEventListener("pointerdown", event => {
+    event.preventDefault();
+    unlockAudio();
+    button.setPointerCapture(event.pointerId);
+
+    if (state !== "playing") startOrRestart();
+    keys[key] = true;
+  });
+
+  const release = () => {
+    keys[key] = false;
+    if (key === "jump" && player && player.vy < -220) {
+      player.vy = -220;
+    }
+  };
+
+  button.addEventListener("pointerup", release);
+  button.addEventListener("pointercancel", release);
+  button.addEventListener("lostpointercapture", release);
+  button.addEventListener("contextmenu", event => event.preventDefault());
+});
+
+document.getElementById("sound").addEventListener("click", toggleSound);
+
+resetGame();
+
+let last = performance.now();
+requestAnimationFrame(function frame(now) {
+  const dt = Math.min(0.033, (now - last) / 1000 || 0);
+  last = now;
+
+  if (state === "playing") update(dt);
+  else elapsed += dt * 0.3;
+
+  draw();
+  requestAnimationFrame(frame);
+});
+</script>
+</body>
+</html>
